@@ -106,6 +106,8 @@ jobs:
             SW.CloudFiles.GC.Extensions/SW.CloudFiles.GC.Extensions.csproj
             SW.CloudFiles.LocalTests/SW.CloudFiles.LocalTests.csproj
             SW.CloudFiles.LocalTests.Extensions/SW.CloudFiles.LocalTests.Extensions.csproj
+            SW.CloudFiles.FileSystem/SW.CloudFiles.FileSystem.csproj
+            SW.CloudFiles.FileSystem.Extensions/SW.CloudFiles.FileSystem.Extensions.csproj
           configuration: Release
           version: ${{ needs.version.outputs.git-tag }}
           api-key: ${{ steps.login.outputs.NUGET_API_KEY }}

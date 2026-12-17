@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <TargetFramework>net10.0</TargetFramework>
+        <Nullable>enable</Nullable>
+        <PackageId>SimplyWorks.CloudFiles.FileSystem</PackageId>
+        <Description>Filesystem provider for ICloudFilesService, for production use on a single server or a shared folder: object-store key semantics, atomic writes, content hashes, safe names on Windows, and deletion of temp1/, temp7/, temp30/ and temp365/ files by age. See full documentation at https://github.com/simplify9/SW-CloudFiles</Description>
+        <PackageTags>cloud storage;filesystem;local storage;windows;on-premises;object storage</PackageTags>
+        <Copyright>Simplify9</Copyright>
+        <Company>Simplify9</Company>
+        <Authors>Simplify9</Authors>
+        <Product>SimplyWorks.CloudFiles.FileSystem</Product>
+        <PackageLicenseExpression>MIT</PackageLicenseExpression>
+        <PackageProjectUrl>https://github.com/simplify9/SW-CloudFiles</PackageProjectUrl>
+        <RepositoryUrl>https://github.com/simplify9/SW-CloudFiles</RepositoryUrl>
+        <PackageIcon>icon.png</PackageIcon>
+        <GenerateDocumentationFile>true</GenerateDocumentationFile>
+        <AssemblyVersion>10.0.0.0</AssemblyVersion>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="SimplyWorks.PrimitiveTypes" Version="10.0.1" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <InternalsVisibleTo Include="SW.CloudFiles.FileSystem.UnitTests" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <None Include="../icon.png">
+            <Pack>True</Pack>
+            <PackagePath></PackagePath>
+        </None>
+    </ItemGroup>
+
+</Project>

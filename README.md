@@ -14,6 +14,8 @@
 | SimplyWorks.CloudFiles.GC.Extensions | [![NuGet](https://img.shields.io/nuget/v/SimplyWorks.CloudFiles.GC.Extensions.svg)](https://www.nuget.org/packages/SimplyWorks.CloudFiles.GC.Extensions/) |
 | SimplyWorks.CloudFiles.OC | [![NuGet](https://img.shields.io/nuget/v/SimplyWorks.CloudFiles.OC.svg)](https://www.nuget.org/packages/SimplyWorks.CloudFiles.OC/) |
 | SimplyWorks.CloudFiles.OC.Extensions | [![NuGet](https://img.shields.io/nuget/v/SimplyWorks.CloudFiles.OC.Extensions.svg)](https://www.nuget.org/packages/SimplyWorks.CloudFiles.OC.Extensions/) |
+| SimplyWorks.CloudFiles.FileSystem | [![NuGet](https://img.shields.io/nuget/v/SimplyWorks.CloudFiles.FileSystem.svg)](https://www.nuget.org/packages/SimplyWorks.CloudFiles.FileSystem/) |
+| SimplyWorks.CloudFiles.FileSystem.Extensions | [![NuGet](https://img.shields.io/nuget/v/SimplyWorks.CloudFiles.FileSystem.Extensions.svg)](https://www.nuget.org/packages/SimplyWorks.CloudFiles.FileSystem.Extensions/) |
 | SimplyWorks.CloudFiles.LocalTests | [![NuGet](https://img.shields.io/nuget/v/SimplyWorks.CloudFiles.LocalTests.svg)](https://www.nuget.org/packages/SimplyWorks.CloudFiles.LocalTests/) |
 | SimplyWorks.CloudFiles.LocalTests.Extensions | [![NuGet](https://img.shields.io/nuget/v/SimplyWorks.CloudFiles.LocalTests.Extensions.svg)](https://www.nuget.org/packages/SimplyWorks.CloudFiles.LocalTests.Extensions/) |
 
@@ -27,6 +29,7 @@
 - **☁️ Azure Blob Storage**
 - **🌐 Google Cloud Storage**
 - **🔶 Oracle Cloud Storage**
+- **🗄️ Filesystem** — a folder on a disk or network share, for production on servers without an object store
 - **🧪 Local Filesystem** — for testing and local development only
 
 The library provides both core functionality and ASP.NET Core dependency injection extensions for easy integration into web applications.
@@ -53,6 +56,11 @@ dotnet add package SimplyWorks.CloudFiles.GC.Extensions
 ### Oracle Cloud Storage
 ```bash
 dotnet add package SimplyWorks.CloudFiles.OC.Extensions
+```
+
+### Filesystem (production: a disk or network share)
+```bash
+dotnet add package SimplyWorks.CloudFiles.FileSystem.Extensions
 ```
 
 ### Local Filesystem (Testing / Local Development Only)
@@ -322,6 +330,7 @@ services.AddAsCloudFiles(o => {
 | S3 | ✅ Automatic | Rules applied via S3 Lifecycle Configuration API |
 | Google Cloud | ✅ Automatic | Rules applied via GCS Bucket Lifecycle API; bucket is created if it doesn't exist |
 | Oracle Cloud | ✅ Automatic | Rules applied via OCI Object Lifecycle Policy API |
+| Filesystem | ✅ Automatic | No store to keep rules: the provider deletes expired files itself, at startup and every `SweepInterval` (an hour). Opt out with `DisableAutoLifecycle`. |
 | Azure Blob | ✅ Automatic, once configured | The rules live in the storage account's [lifecycle management policy](https://learn.microsoft.com/en-us/azure/storage/blobs/lifecycle-management-overview), on the Azure Resource Manager plane. Set `SubscriptionId` and `ResourceGroupName` (and `StorageAccountName` when the service URL is a custom domain or private link). The managed identity, or a service principal in `AZURE_TENANT_ID` / `AZURE_CLIENT_ID` / `AZURE_CLIENT_SECRET`, needs `Microsoft.Storage/storageAccounts/managementPolicies/read` and `write` — Storage Account Contributor has them; Storage Blob Data Contributor doesn't. Rules are named `{container}-temp30` and filtered to `{container}/temp30/`, so other containers' rules are untouched. Changes can take up to 24 hours to apply. Without the two settings nothing is created and nothing deletes temp files. |
 
 ## Signed URLs
@@ -379,9 +388,82 @@ services.AddAsCloudFiles(o => {
 - `GetSignedUrl` creates a Pre-Authenticated Request (PAR) with read-only access.
 - The underlying `ObjectStorageClient` is built once and reused for the life of the process (`ICloudFilesService` is registered as a singleton) rather than per request.
 
+### Filesystem
+
+For a server with no object store at hand, such as an on-premises Windows server, where running MinIO
+or SeaweedFS would be more than the job needs. Objects are files in a folder on a local disk or a
+network share.
+
+```json
+{
+  "CloudFiles": {
+    "RootPath": "D:\\BitweenData",
+    "BucketName": "bitween"
+  }
+}
+```
+
+```csharp
+services.AddFileSystemCloudFiles(); // or AddFileSystemCloudFiles(o => o.RootPath = @"D:\BitweenData")
+```
+
+| Setting | Default | |
+|---|---|---|
+| `RootPath` | *(required)* | An absolute folder or UNC path. Relative paths are refused: a Windows service starts in `C:\Windows\System32`. Created when missing. |
+| `BucketName` | *(none)* | Optional. When set, keys live in `{RootPath}\{BucketName}`, so several applications can share a root. |
+| `DisableAutoLifecycle` | `false` | Stops deleting `temp1/`, `temp7/`, `temp30/` and `temp365/` files by age. |
+| `SweepInterval` | `01:00:00` | How often expired files are looked for: between one minute and seven days. Write it as `hh:mm:ss`; a bare number is read as days. |
+
+**Secure the folder before first use.** The provider creates `RootPath` with whatever permissions its
+parent folder passes on, and `WriteFileSettings.Public` has no effect: the folder's permissions are the
+only thing keeping the files private. Create the folder yourself and give access only to the account the
+service runs as and to administrators, for example:
+
+```powershell
+New-Item -ItemType Directory D:\BitweenData
+icacls D:\BitweenData /inheritance:r /grant:r "SYSTEM:(OI)(CI)F" "Administrators:(OI)(CI)F" "NT SERVICE\Bitween:(OI)(CI)M"
+```
+
+Anyone who can write there can change the files, and Bitween runs the adapter packages it stores.
+
+**How objects are stored.** The key `temp30/docs/42/input` is two files in `temp30\docs\42`: `input~`,
+a small JSON entry with the content type, MD5 hash, length and metadata, and `input~{version}`, the
+content, whose name the entry gives. The `~` lets a key and keys under it exist together (`a/b` and
+`a/b/c`), as in an object store. Characters Windows forbids, `%` and `~`, a trailing dot or space, and
+device names such as `CON` are escaped as `%XX`. Everything else, other scripts included, is kept, so the
+folders read like the keys. Files put in the folder by hand aren't seen.
+
+**What it guarantees.**
+
+- A write stores its content in a new file of its own, flushed to disk, then replaces the entry. That one
+  rename is when the write takes effect, so a reader sees the old object or the new one, content and
+  metadata together, never part of one, even when several writes to a key run at once or one fails.
+- A file being read can still be replaced or deleted, on Windows as on Linux: the reader keeps the
+  version it opened.
+- A file held by another program for a moment, such as an antivirus scan, is retried for about a second.
+- `GetMetadataAsync` returns `Hash` (the content's MD5, like an S3 ETag), `ContentType` and
+  `ContentLength`, and these win over user metadata with the same names, as on S3. A missing key throws
+  `FileNotFoundException`; an entry that has been damaged throws `InvalidDataException`, and listing
+  skips it.
+- `DeleteAsync` returns `true` whether or not the key existed, as on S3.
+- Files deduplicated by Windows Server's Data Deduplication or tiered by Azure File Sync are read and
+  expired like any other. Linked folders (symbolic links, junctions) aren't followed.
+
+**Its limits.**
+
+- Keys differ only by case name the same file on Windows and macOS (`Docs/a` and `docs/a`).
+- A segment between slashes may be at most 210 bytes once escaped.
+- `GetUrl` and `GetSignedUrl` return a `file:` URL ending in the key, for callers that read the key off
+  the end of a URL. It doesn't open the file: `GetContentPathAsync(key)` gives the content's path now,
+  which the next write to the key changes. `OpenWrite` throws `NotImplementedException`.
+- Writes, deletes and expiry of one key take turns within one process. Several servers can share a
+  folder over SMB, but then two writes to one key, or a write and the expiry sweep, can still race. One
+  server with a local disk is the case it's built for.
+- Back up the folder with the database: nothing else holds the files.
+
 ### Local Filesystem (Testing / Local Development Only)
 
-> ⚠️ **Do not use this provider in production.** It is designed exclusively for unit and integration tests and local development workflows.
+> ⚠️ **Do not use this provider in production.** It is designed exclusively for unit and integration tests and local development workflows. For production on a disk, use the [Filesystem](#filesystem) provider.
 
 Files are stored on the local filesystem. The storage root is chosen using .NET's `Path.GetTempPath()` — so the correct OS temp directory is used automatically (`/tmp` on Linux/macOS, `%TEMP%` on Windows). The final path is `{GetTempPath()}/SW.CloudFiles.LocalTests/{BucketName}`.
 

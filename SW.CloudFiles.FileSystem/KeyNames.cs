@@ -12,10 +12,9 @@ namespace SW.CloudFiles.FileSystem;
 /// <remarks>
 /// <para>
 /// An object store can hold <c>a/b</c> and <c>a/b/c</c> at once; a filesystem can't have a file and a
-/// folder both named <c>b</c>. So folders take the segment's name and an object's content file takes the
-/// name plus <c>~</c>: <c>a/b</c> is the file <c>a\b~</c> and <c>a/b/c</c> the file <c>a\b\c~</c>.
-/// <c>~</c> is always escaped inside a segment, so no folder name and no key can produce one of these
-/// endings by accident.
+/// folder both named <c>b</c>. So folders take the segment's name, and an object's files take the name
+/// plus <c>~</c> and a suffix: its entry <c>b~</c> and its content <c>b~{version}</c>. <c>~</c> is always
+/// escaped inside a segment, so no folder name and no key can produce one of these endings by accident.
 /// </para>
 /// <para>
 /// Escaped as <c>%XX</c>: <c>%</c>, <c>~</c>, control characters, the characters Windows forbids
@@ -27,14 +26,21 @@ namespace SW.CloudFiles.FileSystem;
 /// </remarks>
 internal static class KeyNames
 {
-    /// <summary>Ends a content file's name.</summary>
-    public const string ContentSuffix = "~";
+    /// <summary>Ends an object's entry: <c>{segment}~</c>.</summary>
+    public const string EntrySuffix = "~";
 
-    /// <summary>Ends a metadata file's name: the content type, hash and user metadata of the object.</summary>
-    public const string MetadataSuffix = "~meta.json";
-
-    /// <summary>Ends a file being written, before it is renamed into place.</summary>
+    /// <summary>Ends a file being written, before it is renamed into place: <c>{segment}~{32 hex}.tmp</c>.</summary>
     public const string TempSuffix = ".tmp";
+
+    /// <summary>The length of the version that ends a content file's name: <c>{segment}~{version}</c>.</summary>
+    public const int VersionLength = 32;
+
+    /// <summary>A new version, unique to one write.</summary>
+    public static string NewVersion() => Guid.NewGuid().ToString("N");
+
+    /// <summary>Whether <paramref name="suffix"/>, the part of a name after its <c>~</c>, is a version.</summary>
+    public static bool IsVersion(ReadOnlySpan<char> suffix) =>
+        suffix.Length == VersionLength && !suffix.ContainsAnyExcept("0123456789abcdef");
 
     /// <summary>
     /// The longest an escaped segment may be, in UTF-8 bytes: filesystems allow 255 per name, and the

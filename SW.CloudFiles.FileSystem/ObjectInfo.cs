@@ -4,15 +4,18 @@ using System.Collections.Generic;
 namespace SW.CloudFiles.FileSystem;
 
 /// <summary>
-/// What is kept beside an object's content, in its <c>~meta.json</c> file.
+/// An object's entry: the small file named after its key (<c>input~</c>) that says which content file
+/// holds it and what it is.
 /// </summary>
 /// <remarks>
-/// <see cref="Length"/> and <see cref="LastWriteTicks"/> are the content file's own, read before it was
-/// renamed into place (a rename keeps them). A reader that finds different values on the content file
-/// has caught a write between its two renames, and waits for it to finish.
+/// Replacing this one file is how a write takes effect, so the content and everything said about it
+/// change together. The content file it names is written in full before, and never changed after.
 /// </remarks>
 internal sealed class ObjectInfo
 {
+    /// <summary>Names the content file: <c>{segment}~{Version}</c>. 32 lowercase hex digits.</summary>
+    public string Version { get; set; } = string.Empty;
+
     public string? ContentType { get; set; }
 
     /// <summary>The MD5 of the content, lowercase hex: what an S3 ETag is for a single-part upload.</summary>
@@ -20,10 +23,5 @@ internal sealed class ObjectInfo
 
     public long Length { get; set; }
 
-    public long LastWriteTicks { get; set; }
-
     public Dictionary<string, string?> Metadata { get; set; } = new(StringComparer.OrdinalIgnoreCase);
-
-    public bool Describes(System.IO.FileInfo content) =>
-        content.Length == Length && content.LastWriteTimeUtc.Ticks == LastWriteTicks;
 }

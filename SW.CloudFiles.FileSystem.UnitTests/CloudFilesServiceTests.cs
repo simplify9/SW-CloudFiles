@@ -66,7 +66,7 @@ public class CloudFilesServiceTests
         await Write("t", "héllo");
 
         Assert.AreEqual("héllo", await Read("t"));
-        Assert.AreEqual(6, new FileInfo(_files.GetLocalPath("t")).Length);
+        Assert.AreEqual(6, new FileInfo(await _files.GetContentPathAsync("t")).Length);
     }
 
     [TestMethod]
@@ -132,7 +132,7 @@ public class CloudFilesServiceTests
     {
         await Write(key, "v");
 
-        Assert.IsTrue(Path.GetFullPath(_files.GetLocalPath(key)).StartsWith(_root + Path.DirectorySeparatorChar));
+        Assert.IsTrue(Path.GetFullPath(await _files.GetContentPathAsync(key)).StartsWith(_root + Path.DirectorySeparatorChar));
         Assert.AreEqual("v", await Read(key));
         CollectionAssert.AreEqual(new[] { key }, (await _files.ListAsync("")).Select(f => f.Key).ToArray());
     }
@@ -158,7 +158,6 @@ public class CloudFilesServiceTests
     {
         await Write("k", "four");
         var before = (await _files.ListAsync("k")).Single();
-        await Task.Delay(20);
         await Write("k", "four");
         var after = (await _files.ListAsync("k")).Single();
 
@@ -173,6 +172,7 @@ public class CloudFilesServiceTests
         await Write("docs/a", "1");
         File.WriteAllText(Path.Combine(_root, "docs", "dropped by hand.txt"), "x");
         File.WriteAllText(Path.Combine(_root, "docs", "a~0123.tmp"), "half");
+        File.WriteAllText(Path.Combine(_root, "docs", "b~0123456789abcdef0123456789abcdef"), "no entry names it");
 
         CollectionAssert.AreEqual(new[] { "docs/a" }, (await _files.ListAsync("")).Select(f => f.Key).ToArray());
     }
@@ -214,23 +214,87 @@ public class CloudFilesServiceTests
     [TestMethod]
     public async Task Concurrent_writers_leave_one_whole_object_whose_metadata_matches_it()
     {
-        var bodies = Enumerable.Range(0, 24).Select(i => new string((char)('a' + i % 26), 10_000 + i)).ToArray();
+        for (var round = 0; round < 20; round++)
+        {
+            var key = $"contested/{round}";
+            var bodies = Enumerable.Range(0, 8).Select(i => new string((char)('a' + i), 10_000 + i)).ToArray();
 
-        await Task.WhenAll(bodies.Select(b => Task.Run(() => Write("contested", b))));
+            await Task.WhenAll(bodies.Select(b => Task.Run(() =>
+                Write(key, b, new Dictionary<string, string> { ["body"] = b[..1] }, "text/" + b[..1]))));
 
-        var content = await Read("contested");
-        CollectionAssert.Contains(bodies, content);
-        Assert.AreEqual(Md5(content), (await _files.GetMetadataAsync("contested"))["Hash"]);
-        Assert.AreEqual(2, Directory.GetFiles(_root).Length, "a content and a metadata file, no leftovers");
+            var content = await Read(key);
+            var metadata = await _files.GetMetadataAsync(key);
+            CollectionAssert.Contains(bodies, content);
+            Assert.AreEqual(Md5(content), metadata["Hash"]);
+            Assert.AreEqual(content[..1], metadata["body"], "user metadata from the same write as the content");
+            Assert.AreEqual("text/" + content[..1], metadata["ContentType"]);
+        }
+
+        foreach (var folder in Directory.GetDirectories(Path.Combine(_root, "contested")))
+            Assert.Fail("keys aren't folders: " + folder);
+        Assert.AreEqual(40, Directory.GetFiles(Path.Combine(_root, "contested")).Length,
+            "an entry and one content file per key, no leftovers");
     }
 
     [TestMethod]
-    public async Task Metadata_that_no_longer_describes_the_content_is_not_trusted_for_the_hash()
+    public async Task A_write_that_fails_leaves_the_previous_object_whole()
     {
-        await Write("k", "body");
-        File.SetLastWriteTimeUtc(_files.GetLocalPath("k"), DateTime.UtcNow.AddMinutes(-5));
+        await Write("k", "old", new Dictionary<string, string> { ["who"] = "old" }, "text/old");
 
-        Assert.AreEqual(Md5("body"), (await _files.GetMetadataAsync("k"))["Hash"]);
+        await Assert.ThrowsExceptionAsync<IOException>(() => _files.WriteAsync(new FailingStream(),
+            new WriteFileSettings { Key = "k", ContentType = "text/new", Metadata = new Dictionary<string, string> { ["who"] = "new" } }));
+
+        var metadata = await _files.GetMetadataAsync("k");
+        Assert.AreEqual("old", await Read("k"));
+        Assert.AreEqual("old", metadata["who"]);
+        Assert.AreEqual("text/old", metadata["ContentType"]);
+        Assert.AreEqual(2, Directory.GetFiles(_root).Length, "the failed write's files are gone");
+    }
+
+    [TestMethod]
+    public async Task A_damaged_entry_is_reported_on_read_and_skipped_when_listing()
+    {
+        await Write("good", "1");
+        await Write("bad", "2");
+        File.WriteAllText(Path.Combine(_root, "bad~"), "not json");
+
+        await Assert.ThrowsExceptionAsync<InvalidDataException>(() => _files.OpenReadAsync("bad"));
+        CollectionAssert.AreEqual(new[] { "good" }, (await _files.ListAsync("")).Select(f => f.Key).ToArray());
+    }
+
+    [TestMethod]
+    public async Task An_entry_cannot_point_outside_its_folder()
+    {
+        await Write("k", "1");
+        var entry = Path.Combine(_root, "k~");
+        File.WriteAllText(entry, File.ReadAllText(entry).Replace(
+            System.Text.Json.JsonDocument.Parse(File.ReadAllText(entry)).RootElement.GetProperty("version").GetString()!,
+            "../../../etc/passwd"));
+
+        await Assert.ThrowsExceptionAsync<InvalidDataException>(() => _files.OpenReadAsync("k"));
+    }
+
+    /// <summary>Gives a few bytes, then fails: a client that drops mid-upload.</summary>
+    private sealed class FailingStream : Stream
+    {
+        private bool _gave;
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            if (_gave) throw new IOException("The connection was reset.");
+            _gave = true;
+            buffer[offset] = (byte)'n';
+            return 1;
+        }
     }
 
     [TestMethod]

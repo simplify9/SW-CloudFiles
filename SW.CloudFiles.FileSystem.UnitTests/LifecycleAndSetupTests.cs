@@ -58,8 +58,7 @@ public class LifecycleAndSetupTests
         Assert.AreEqual(1, files.Sweep(DateTime.UtcNow.AddDays(31), CancellationToken.None));
         CollectionAssert.AreEqual(new[] { "archive/c" }, await Keys(files));
         Assert.IsFalse(Directory.Exists(Path.Combine(_root, "temp30", "docs")), "emptied folders go too");
-        Assert.AreEqual(0, Directory.GetFiles(_root, "*meta.json", SearchOption.AllDirectories)
-            .Count(f => f.Contains("temp")), "metadata goes with its content");
+        Assert.IsFalse(Directory.Exists(Path.Combine(_root, "temp1")), "the content goes with its entry, then the folders");
     }
 
     [TestMethod]
@@ -69,16 +68,42 @@ public class LifecycleAndSetupTests
         await Write(files, "docs/kept");
         var folder = Path.Combine(_root, "docs");
         File.WriteAllText(Path.Combine(folder, "x~0123456789abcdef0123456789abcdef.tmp"), "half");
-        File.WriteAllText(Path.Combine(folder, "gone~meta.json"), "{}");
+        File.WriteAllText(Path.Combine(folder, "gone~0123456789abcdef0123456789abcdef"), "no entry names it");
+        File.WriteAllText(Path.Combine(folder, "kept~fedcba9876543210fedcba9876543210"), "replaced, not deleted");
         File.WriteAllText(Path.Combine(folder, "notes.txt"), "someone else's");
 
         files.Sweep(DateTime.UtcNow.AddMinutes(30), CancellationToken.None);
-        Assert.AreEqual(5, Directory.GetFiles(folder).Length);
+        Assert.AreEqual(6, Directory.GetFiles(folder).Length);
 
         files.Sweep(DateTime.UtcNow.AddHours(2), CancellationToken.None);
-        CollectionAssert.AreEquivalent(new[] { "kept~", "kept~meta.json", "notes.txt" },
+        var current = Path.GetFileName(await files.GetContentPathAsync("docs/kept"));
+        CollectionAssert.AreEquivalent(new[] { "kept~", current, "notes.txt" },
             Directory.GetFiles(folder).Select(Path.GetFileName).ToArray());
     }
+
+    [TestMethod]
+    public async Task An_object_written_again_after_the_sweep_saw_it_is_kept()
+    {
+        var files = Create();
+        await Write(files, "temp1/k");
+        var folder = Path.Combine(_root, "temp1");
+        File.SetLastWriteTimeUtc(Path.Combine(folder, "k~"), DateTime.UtcNow.AddDays(-2));
+
+        // The sweep has read the folder and seen a two-day-old object; then it is written again.
+        await Write(files, "temp1/k");
+
+        Assert.IsFalse(files.Expire(folder, "k", TimeSpan.FromDays(1), DateTime.UtcNow));
+        CollectionAssert.AreEqual(new[] { "temp1/k" }, await Keys(files));
+    }
+
+    [TestMethod]
+    [DataRow("60.00:00:00")]   // "60" from configuration: days, not minutes
+    [DataRow("00:00:30")]
+    [DataRow("00:00:00")]
+    [DataRow("-01:00:00")]
+    public void A_sweep_interval_the_timer_cannot_take_stops_startup(string interval) =>
+        Assert.ThrowsException<InvalidOperationException>(() => new CloudFilesService(
+            new FileSystemCloudFilesOptions { RootPath = _root, SweepInterval = TimeSpan.Parse(interval) }));
 
     [TestMethod]
     public async Task With_the_lifecycle_off_nothing_expires()

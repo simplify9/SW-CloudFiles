@@ -58,7 +58,12 @@ public class FileSystemCloudFilesOptions : CloudFilesOptions
                 $"{ConfigurationSection}:BucketName '{BucketName}' must be letters, digits, '.', '_' and '-' only; " +
                 "it is used as a folder name.");
 
-        if (SweepInterval <= TimeSpan.Zero)
-            throw new InvalidOperationException($"{ConfigurationSection}:SweepInterval must be positive.");
+        // The sweep's PeriodicTimer takes 1 ms to about 49.7 days; outside that it throws after startup
+        // and stops the application. An interval read as days ("60" is 60 days, not 60 minutes) is the
+        // likely mistake, so the message says how to write one.
+        if (SweepInterval < TimeSpan.FromMinutes(1) || SweepInterval > TimeSpan.FromDays(7))
+            throw new InvalidOperationException(
+                $"{ConfigurationSection}:SweepInterval '{SweepInterval}' must be between one minute and seven days. " +
+                "Write it as hh:mm:ss, such as 01:00:00 for an hour: a bare number is read as days.");
     }
 }

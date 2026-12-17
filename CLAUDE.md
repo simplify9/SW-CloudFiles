@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-SW.CloudFiles is a multi-cloud file storage abstraction library for .NET 10. It provides a unified `ICloudFilesService` interface (defined in `SimplyWorks.PrimitiveTypes`) implemented across four cloud providers — AWS S3, Azure Blob Storage, Google Cloud Storage, and Oracle Cloud Object Storage — plus a local filesystem provider intended for testing and local development.
+SW.CloudFiles is a multi-cloud file storage abstraction library for .NET 10. It provides a unified `ICloudFilesService` interface (defined in `SimplyWorks.PrimitiveTypes`) implemented across four cloud providers — AWS S3, Azure Blob Storage, Google Cloud Storage, and Oracle Cloud Object Storage — plus a production filesystem provider (`FileSystem`, for servers without an object store) and a local filesystem provider intended for testing and local development (`LocalTests`).
 
 ## Build & Test Commands
 
@@ -20,12 +20,13 @@ dotnet test SW.CloudFiles.UnitTests/SW.CloudFiles.UnitTests.csproj
 dotnet test SW.CloudFiles.AS.UnitTest/SW.CloudFiles.AS.UnitTest.csproj
 dotnet test SW.CloudFiles.GC.UnitTests/SW.CloudFiles.GC.UnitTests.csproj
 dotnet test SW.CloudFiles.OC.UnitTest/SW.CloudFiles.OC.UnitTest.csproj
+dotnet test SW.CloudFiles.FileSystem.UnitTests/SW.CloudFiles.FileSystem.UnitTests.csproj  # needs nothing but a disk
 
 # Pack a NuGet package
 dotnet pack SW.CloudFiles.S3/SW.CloudFiles.S3.csproj -c Release
 ```
 
-NuGet publishing is handled by CI on push to `main` (see `.github/workflows/nuget-publish.yml`). Tests are currently disabled in CI (`run-tests: 'false'`).
+NuGet publishing is handled by CI on push to `main` (see `.github/workflows/nuget-publish.yml`). Tests are currently disabled in that workflow (`run-tests: 'false'`); the FileSystem tests run on Windows and Linux in `filesystem-tests.yml` on every pull request touching them.
 
 ## Project Structure
 
@@ -37,6 +38,7 @@ Each cloud provider is split into two packages:
 | `SW.CloudFiles.AS/` | `SW.CloudFiles.AS.Extensions/` | `SimplyWorks.CloudFiles.AS` |
 | `SW.CloudFiles.GC/` | `SW.CloudFiles.GC.Extensions/` | `SimplyWorks.CloudFiles.GC` |
 | `SW.CloudFiles.OC/` | `SW.CloudFiles.OC.Extensions/` | `SimplyWorks.CloudFiles.OC` |
+| `SW.CloudFiles.FileSystem/` | `SW.CloudFiles.FileSystem.Extensions/` | `SimplyWorks.CloudFiles.FileSystem` |
 | `SW.CloudFiles.LocalTests/` | `SW.CloudFiles.LocalTests.Extensions/` | `SimplyWorks.CloudFiles.LocalTests` *(testing only)* |
 
 - **Core projects** contain `CloudFilesService` (implements `ICloudFilesService`) and provider-specific `Options` class.
@@ -95,6 +97,7 @@ Every provider creates delete rules for temp-prefix objects at DI registration t
 | GCS | GCS Bucket Lifecycle API (`PatchBucket`) | `GoogleCloudFilesOptions.DisableAutoLifecycle = true` |
 | Oracle | OCI Object Lifecycle Policy API (`PutObjectLifecyclePolicy`) | `OracleCloudFilesOptions.DisableAutoLifecycle = true` |
 | Azure | Account lifecycle management policy via ARM (`Azure.ResourceManager.Storage` 1.6.2), only when `SubscriptionId` + `ResourceGroupName` are set | `AzureCloudFilesOptions.DisableAutoLifecycle = true` |
+| FileSystem | No store to hold rules: `CloudFilesService.DeleteExpiredAsync` deletes by file age, run at startup and every `SweepInterval` by the `FileSystemExpirySweeper` hosted service | `FileSystemCloudFilesOptions.DisableAutoLifecycle = true` |
 | LocalTests | N/A — call `CloudFilesService.Cleanup()` in test teardown | N/A |
 
 Lifecycle prefixes: `temp1/` (1 day), `temp7/` (7 days), `temp30/` (30 days), `temp365/` (365 days).
@@ -117,6 +120,16 @@ S3 and GCS also auto-create the bucket if it does not exist.
 
 `AddOracleCloudFiles` writes PEM and OCI config files to the entry assembly directory, sets `OracleCloudFilesOptions.ConfigPath`, then creates a temporary `ObjectStorageClient` for lifecycle setup if enabled. The service constructor also creates its own `ObjectStorageClient` from `ConfigPath`.
 
+### FileSystem Provider (production)
+
+For servers with no object store (on-premises Windows). `AddFileSystemCloudFiles` binds `CloudFiles`, then applies the delegate (the delegate wins, unlike the older providers), validates (`RootPath` required and absolute — a Windows service's working directory is System32), creates the root, and registers one `CloudFilesService` as itself, `ICloudFilesService` and `ICloudFilesLifecycle`, plus the `FileSystemExpirySweeper` hosted service. Its extension class is `FileSystemServiceCollectionExtensions`, not `IServiceCollectionExtensions`.
+
+- **Names (`KeyNames`).** A key's segments become folders; an object's content is `{segment}~` and its metadata `{segment}~meta.json` (content type, MD5 `Hash`, length + last-write ticks of the content, user metadata). `~` is always escaped inside segments, so `a/b` and `a/b/c` coexist. Escaped as `%XX`: `% ~ < > : " \ | ? *`, control chars, trailing `.`/space, first letter of Windows device names; empty segment is `%`. `Decode` accepts only names `Encode` would produce, so hand-copied files are invisible. Don't change the encoding: it is the on-disk format.
+- **Writes** go to `{segment}~{guid}.tmp` in the same folder, `Flush(true)`, then the metadata file is renamed into place, then the content. `GetMetadataAsync` trusts the metadata only when its recorded length + ticks match the content file (a rename keeps both), waits up to ~200 ms for an in-flight write, then falls back to hashing the content. The adapter installer in SW-Serverless needs `Hash`, which is why it is always there.
+- **Readers** open with `FileShare.ReadWrite | FileShare.Delete`, so replace/delete work while reading on Windows. `FileRetry` retries `IOException`/`UnauthorizedAccessException` (not file/dir-not-found) for ~1.3 s.
+- **Sweep** walks the whole root: expired content + its metadata, `.tmp` leftovers and orphan metadata older than an hour, and empty folders whose write time is an hour old (an emptied folder goes on the next sweep, never under a write that just created it).
+- `GetUrl` is `file:` + root + the URL-escaped key, so the key can be read off its end (Bitween does this); it doesn't open the file. `GetLocalPath(key)` does.
+
 ### LocalTests Provider
 
 `AddLocalTestsCloudFiles` registers `CloudFilesService` (concrete) as a singleton **in addition to** the `ICloudFilesService` interface alias, so test classes can inject `CloudFilesService` directly and call `Cleanup()` in teardown. Storage root defaults to `Path.GetTempPath()/SW.CloudFiles.LocalTests/{BucketName}` via `LocalTestsCloudFilesOptions.ResolvedStoragePath`. Metadata is persisted as sidecar `.meta.json` files alongside each stored blob. `GetSignedUrl` returns the same `file://` URI as `GetUrl`. `OpenWrite` throws `NotImplementedException`.
@@ -130,7 +143,7 @@ Prompted by that incident, the other three network-backed providers were audited
 - **Azure (`SW.CloudFiles.AS`) — same bug, and worse. Fixed alongside S3.** `ICloudFilesService` was also `AddTransient`, and `CloudFilesService`'s constructor called `cloudFilesOptions.CreateClient()` itself rather than using the `BlobContainerClient` the DI extension registered as a singleton — that singleton registration was dead code, never actually injected anywhere. Worse than the S3 case: in the non-managed-identity (shared-key) auth path, `CreateClient()` does a **synchronous, blocking `GetBlobContainers()` list call** plus an existence check — a real network round-trip, not just a fresh TCP/TLS handshake — on every single construction. Fixed: `CloudFilesService` now takes `BlobContainerClient` as a constructor parameter (reusing the singleton), and `ICloudFilesService` is registered `AddSingleton`.
 - **Oracle (`SW.CloudFiles.OC`) — milder version, fixed alongside S3.** Was `AddScoped` (so only once per HTTP request rather than per resolution, unlike S3/Azure's `AddTransient`), but the constructor still built a fresh `ObjectStorageClient` + `UploadManager` per request scope, including a `ConfigFileAuthenticationDetailsProvider` re-reading the PEM/config file from disk each time. Fixed: registered `AddSingleton` instead, so the client is built once for the process lifetime.
 - **Google Cloud (`SW.CloudFiles.GC`) — already correct, no change needed.** `ICloudFilesService` is `AddScoped`, but the actual `StorageClient`/`UrlSigner` doing the I/O are `AddSingleton` and injected in — no repeated client construction regardless of the wrapper service's lifetime. This is the reference-correct pattern the other providers now follow.
-- **LocalTests** — file-based, no network client involved, not applicable.
+- **LocalTests** and **FileSystem** — file-based, no network client involved, not applicable.
 
 None of Azure/GCS/Oracle are referenced by any Traxis service (only the S3 provider is, via `AddS3CloudFiles()` in all 8 backend microservices) — this was pure library-quality debt with no live-incident urgency, unlike the S3 fix.
 

@@ -12,8 +12,17 @@ namespace SW.CloudFiles.AS;
 public static class AsCloudFileOptionsExtensions
 {
     /// <summary>
+    /// The anonymous access a container this provider creates is given: none, unless
+    /// <see cref="AzureCloudFilesOptions.PublicRead"/> asks for blobs to be readable by address.
+    /// Never <see cref="PublicAccessType.BlobContainer"/>, which also lets anyone list every blob.
+    /// </summary>
+    internal static PublicAccessType AccessOfNewContainer(this AzureCloudFilesOptions cloudFilesOptions) =>
+        cloudFilesOptions.PublicRead ? PublicAccessType.Blob : PublicAccessType.None;
+
+    /// <summary>
     /// Creates and returns a <see cref="BlobContainerClient"/> authenticated according to
-    /// <see cref="AzureCloudFilesOptions.Managed"/>. The container is created if it does not exist.
+    /// <see cref="AzureCloudFilesOptions.Managed"/>. With a storage account key the container is
+    /// created if it does not exist, private unless <see cref="AzureCloudFilesOptions.PublicRead"/>.
     /// </summary>
     public static BlobContainerClient CreateClient(this AzureCloudFilesOptions cloudFilesOptions)
     {
@@ -37,7 +46,7 @@ public static class AsCloudFileOptionsExtensions
             var containers = blobServiceClient.GetBlobContainers();
 
             if (containers.All(c => c.Name != cloudFilesOptions.BucketName))
-                return blobServiceClient.CreateBlobContainer(cloudFilesOptions.BucketName, PublicAccessType.BlobContainer);
+                return blobServiceClient.CreateBlobContainer(cloudFilesOptions.BucketName, cloudFilesOptions.AccessOfNewContainer());
 
             return blobServiceClient.GetBlobContainerClient(cloudFilesOptions.BucketName);
         }

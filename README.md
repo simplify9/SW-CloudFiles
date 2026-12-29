@@ -195,6 +195,19 @@ foreach (var file in files)
     Console.WriteLine($"{file.Key}  {file.Size} bytes");
 ```
 
+### Keys
+
+A key names one object inside the configured bucket or container. The S3, Azure, Google, Oracle and
+local-test providers refuse, with an `ArgumentException`, a key that is empty or has a segment that
+is `.` or `..` (`reports/../other/x`); a backslash counts as a separator. Such a segment is folded
+away on the way to an address and would name something else, on Azure a blob in another container.
+Dots inside a name (`1.2.0`, `.hidden`, `..notes`) are fine. A listing prefix follows the same rule
+for every segment but its last, which may be the start of a name. The `FileSystem` provider encodes
+names its own way and was already contained.
+
+If a key is built from text someone else supplies, still validate that text yourself: this check
+keeps a key inside the bucket, not inside the folder you meant.
+
 ### Generate URLs
 
 ```csharp

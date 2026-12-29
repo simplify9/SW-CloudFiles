@@ -26,10 +26,31 @@ public class CloudFilesService(AzureCloudFilesOptions cloudFilesOptions, BlobCon
     private readonly Lazy<StorageAccountManagementPolicyResource> managementPolicy =
         new(cloudFilesOptions.ManagementPolicy);
 
+    /// <summary>
+    /// The blob <paramref name="key"/> names, which is always one in this service's container.
+    /// </summary>
+    /// <remarks>
+    /// The key is checked before this is called. This asks the client that will make the request
+    /// where it points, and refuses anything but this container: whatever a key turns into on its
+    /// way to an address, a read, a delete or a signed URL never reaches a neighbouring container.
+    /// </remarks>
+    BlobClient Blob(string key) => InContainer(blobContainerClient, blobContainerClient.GetBlobClient(CloudFileKeys.Checked(key)));
+
+    internal static BlobClient InContainer(BlobContainerClient container, BlobClient blob)
+    {
+        var root = container.Uri.AbsolutePath.TrimEnd('/') + "/";
+        if (!string.Equals(blob.BlobContainerName, container.Name, StringComparison.Ordinal) ||
+            !string.Equals(blob.Uri.Host, container.Uri.Host, StringComparison.OrdinalIgnoreCase) ||
+            !blob.Uri.AbsolutePath.StartsWith(root, StringComparison.Ordinal))
+            throw new ArgumentException("The key does not name a blob in this container.", "key");
+        return blob;
+    }
+
     /// <inheritdoc/>
     public async Task<RemoteBlob> WriteAsync(Stream inputStream, WriteFileSettings settings)
     {
-        var blobClient = blobContainerClient.GetBlobClient(settings.Key);
+        CloudFileKeys.Checked(settings?.Key, nameof(settings));
+        var blobClient = Blob(settings.Key);
 
         await blobClient.UploadAsync(inputStream, new BlobUploadOptions
         {
@@ -53,7 +74,8 @@ public class CloudFilesService(AzureCloudFilesOptions cloudFilesOptions, BlobCon
     /// <inheritdoc/>
     public async Task<RemoteBlob> WriteTextAsync(string text, WriteFileSettings settings)
     {
-        var blobClient = blobContainerClient.GetBlobClient(settings.Key);
+        CloudFileKeys.Checked(settings?.Key, nameof(settings));
+        var blobClient = Blob(settings.Key);
 
 
         var content = Encoding.UTF8.GetBytes(text);
@@ -75,6 +97,7 @@ public class CloudFilesService(AzureCloudFilesOptions cloudFilesOptions, BlobCon
     /// <inheritdoc/>
     public string GetSignedUrl(string key, TimeSpan expiry)
     {
+        CloudFileKeys.Checked(key);
         var expiresOn = DateTimeOffset.UtcNow.Add(expiry);
 
         if (cloudFilesOptions.Managed)
@@ -95,14 +118,14 @@ public class CloudFilesService(AzureCloudFilesOptions cloudFilesOptions, BlobCon
                 BlobName = key,
             };
 
-            return new BlobUriBuilder(blobContainerClient.GetBlobClient(key).Uri)
+            return new BlobUriBuilder(Blob(key).Uri)
             {
                 Sas = sasBuilder.ToSasQueryParameters(delegationKey.Value, serviceClient.AccountName)
             }.ToString();
         }
         else
         {
-            var blobClient = blobContainerClient.GetBlobClient(key);
+            var blobClient = Blob(key);
             return blobClient.GenerateSasUri(BlobSasPermissions.Read, expiresOn).ToString();
         }
     }
@@ -110,6 +133,7 @@ public class CloudFilesService(AzureCloudFilesOptions cloudFilesOptions, BlobCon
     /// <inheritdoc/>
     public string GetUrl(string key)
     {
+        CloudFileKeys.Checked(key);
         var baseUrl = !string.IsNullOrEmpty(cloudFilesOptions.PublicServiceUrl)
             ? $"{cloudFilesOptions.PublicServiceUrl.TrimEnd('/')}/{cloudFilesOptions.BucketName}"
             : blobContainerClient.Uri.ToString().TrimEnd('/');
@@ -119,13 +143,15 @@ public class CloudFilesService(AzureCloudFilesOptions cloudFilesOptions, BlobCon
     /// <inheritdoc/>
     public WriteWrapper OpenWrite(WriteFileSettings settings)
     {
+        CloudFileKeys.Checked(settings?.Key, nameof(settings));
         throw new NotImplementedException();
     }
 
     /// <inheritdoc/>
     public async Task<Stream> OpenReadAsync(string key)
     {
-        var blob = blobContainerClient.GetBlobClient(key);
+        CloudFileKeys.Checked(key);
+        var blob = Blob(key);
 
         var result = await blob.DownloadAsync();
 
@@ -135,6 +161,7 @@ public class CloudFilesService(AzureCloudFilesOptions cloudFilesOptions, BlobCon
     /// <inheritdoc/>
     public async Task<IEnumerable<CloudFileInfo>> ListAsync(string prefix)
     {
+        CloudFileKeys.CheckedPrefix(prefix);
         var blobHierarchyItems =
             blobContainerClient.GetBlobsByHierarchyAsync(BlobTraits.None, BlobStates.None, null, $"{prefix}");
 
@@ -157,7 +184,8 @@ public class CloudFilesService(AzureCloudFilesOptions cloudFilesOptions, BlobCon
     /// <inheritdoc/>
     public async Task<IReadOnlyDictionary<string, string>> GetMetadataAsync(string key)
     {
-        var blob = blobContainerClient.GetBlobClient(key);
+        CloudFileKeys.Checked(key);
+        var blob = Blob(key);
         var properties = await blob.GetPropertiesAsync();
         var data = new Dictionary<string, string>(properties.Value.Metadata);
 
@@ -183,7 +211,8 @@ public class CloudFilesService(AzureCloudFilesOptions cloudFilesOptions, BlobCon
     /// <inheritdoc/>
     public async Task<bool> DeleteAsync(string key)
     {
-        var blob = blobContainerClient.GetBlobClient(key);
+        CloudFileKeys.Checked(key);
+        var blob = Blob(key);
         await blob.DeleteAsync(DeleteSnapshotsOption.IncludeSnapshots);
         return true;
     }

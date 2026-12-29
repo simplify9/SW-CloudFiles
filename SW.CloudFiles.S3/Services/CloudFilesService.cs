@@ -28,6 +28,7 @@ public class CloudFilesService : IDisposable, ICloudFilesService, ICloudFilesLif
     /// <inheritdoc/>
     async public Task<RemoteBlob> WriteAsync(Stream inputStream, WriteFileSettings settings)
     {
+        CloudFileKeys.Checked(settings?.Key, nameof(settings));
         var contentLength = inputStream.Length;
 
         var request = new PutObjectRequest
@@ -57,6 +58,7 @@ public class CloudFilesService : IDisposable, ICloudFilesService, ICloudFilesLif
     /// <inheritdoc/>
     async public Task<RemoteBlob> WriteTextAsync(string text, WriteFileSettings settings)
     {
+        CloudFileKeys.Checked(settings?.Key, nameof(settings));
         var request = new PutObjectRequest
         {
             Key = settings.Key,
@@ -80,6 +82,7 @@ public class CloudFilesService : IDisposable, ICloudFilesService, ICloudFilesLif
     /// <inheritdoc/>
     public string GetSignedUrl(string key, TimeSpan expiry)
     {
+        CloudFileKeys.Checked(key);
         var request = new GetPreSignedUrlRequest
         {
             BucketName = cloudFilesOptions.BucketName,
@@ -95,6 +98,7 @@ public class CloudFilesService : IDisposable, ICloudFilesService, ICloudFilesLif
     /// <inheritdoc/>
     public async Task<bool> DeleteAsync(string key)
     {
+        CloudFileKeys.Checked(key);
         var request = new DeleteObjectRequest
         {
             BucketName = cloudFilesOptions.BucketName,
@@ -109,6 +113,7 @@ public class CloudFilesService : IDisposable, ICloudFilesService, ICloudFilesLif
     /// <inheritdoc/>
     public string GetUrl(string key)
     {
+        CloudFileKeys.Checked(key);
         var request = new GetPreSignedUrlRequest
         {
             BucketName = cloudFilesOptions.BucketName,
@@ -127,6 +132,7 @@ public class CloudFilesService : IDisposable, ICloudFilesService, ICloudFilesLif
     /// <inheritdoc/>
     public WriteWrapper OpenWrite(WriteFileSettings settings)
     {
+        CloudFileKeys.Checked(settings?.Key, nameof(settings));
 
         var request = new GetPreSignedUrlRequest
         {
@@ -157,6 +163,7 @@ public class CloudFilesService : IDisposable, ICloudFilesService, ICloudFilesLif
     /// <inheritdoc/>
     async public Task<IReadOnlyDictionary<string, string>> GetMetadataAsync(string key)
     {
+        CloudFileKeys.Checked(key);
         GetObjectMetadataRequest request = new GetObjectMetadataRequest
         {
             BucketName = cloudFilesOptions.BucketName,
@@ -188,6 +195,7 @@ public class CloudFilesService : IDisposable, ICloudFilesService, ICloudFilesLif
     /// <inheritdoc/>
     async public Task<Stream> OpenReadAsync(string key)
     {
+        CloudFileKeys.Checked(key);
         GetObjectRequest request = new GetObjectRequest
         {
             BucketName = cloudFilesOptions.BucketName,
@@ -212,6 +220,7 @@ public class CloudFilesService : IDisposable, ICloudFilesService, ICloudFilesLif
     /// <inheritdoc/>
     public async Task<IEnumerable<CloudFileInfo>> ListAsync(string prefix)
     {
+        CloudFileKeys.CheckedPrefix(prefix);
         // ListObjectsV2 returns at most 1,000 keys per call, so follow the continuation token until
         // the listing is complete (the Azure and Google providers already return every page).
         var request = new ListObjectsV2Request

@@ -31,4 +31,8 @@
     <InternalsVisibleTo Include="SW.CloudFiles.GC.UnitTests" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="..\Shared\CloudFileKeys.cs" Link="Shared\CloudFileKeys.cs" />
+  </ItemGroup>
+
 </Project>

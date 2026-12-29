@@ -42,6 +42,35 @@ public class Tests
         _services.Dispose();
     }
 
+    /// <summary>A key names a file under the storage root, never one elsewhere on the machine.</summary>
+    [DataTestMethod]
+    [DataRow("../outside.txt")]
+    [DataRow("a/../../outside.txt")]
+    [DataRow("a/./b.txt")]
+    [DataRow("/etc/hosts")]
+    [DataRow("")]
+    public async Task A_key_that_would_leave_the_storage_root_is_refused_by_every_operation(string key)
+    {
+        await Assert.ThrowsExceptionAsync<ArgumentException>(() => _cloudFiles.WriteTextAsync("x", new WriteFileSettings { Key = key }));
+        await Assert.ThrowsExceptionAsync<ArgumentException>(() =>
+            _cloudFiles.WriteAsync(new MemoryStream(new byte[] { 1 }), new WriteFileSettings { Key = key }));
+        await Assert.ThrowsExceptionAsync<ArgumentException>(() => _cloudFiles.OpenReadAsync(key));
+        await Assert.ThrowsExceptionAsync<ArgumentException>(() => _cloudFiles.GetMetadataAsync(key));
+        await Assert.ThrowsExceptionAsync<ArgumentException>(() => _cloudFiles.DeleteAsync(key));
+        Assert.ThrowsException<ArgumentException>(() => _cloudFiles.GetUrl(key));
+        Assert.ThrowsException<ArgumentException>(() => _cloudFiles.GetSignedUrl(key, TimeSpan.FromMinutes(1)));
+    }
+
+    [TestMethod]
+    public async Task A_key_with_dots_in_its_names_is_still_a_key()
+    {
+        const string key = "versions/1.2.0/..notes/.hidden.txt";
+        await _cloudFiles.WriteTextAsync("kept", new WriteFileSettings { Key = key });
+
+        using var reader = new StreamReader(await _cloudFiles.OpenReadAsync(key));
+        Assert.AreEqual("kept", await reader.ReadToEndAsync());
+    }
+
     [TestMethod]
     public async Task WriteAsync_StoresStreamAndReturnsBlob()
     {

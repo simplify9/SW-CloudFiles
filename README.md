@@ -362,6 +362,8 @@ All four providers support `GetSignedUrl(key, expiry)`:
   ```
 
 ### Azure Blob Storage
+
+- **Container access**: with an account key, a container that doesn't exist is created **private**. Files are reached with `GetSignedUrl`; `GetUrl` gives a blob's address, which then needs a signature to open. Set `PublicRead = true` to create the container so that anyone can read a blob by its address (never list them). Azure sets this per container, not per file, so `Public = true` on a write doesn't change it. A container that already exists keeps the access it has: until 10.0.6 this provider created containers open to anonymous reading and listing, so check any it created and switch them to private in Azure unless you rely on it.
 - Container is created automatically if it does not exist.
 - **Managed Identity**: Set `Managed = true`. Optionally set `ManagedIdentityClientId` for a user-assigned identity; omit it to use the system-assigned identity or ambient `DefaultAzureCredential`.
 - **Public URL override**: If you connect via private link (`ServiceUrl`) but need public-facing URLs, set `PublicServiceUrl` to the standard public endpoint (e.g. `https://account.blob.core.windows.net`).

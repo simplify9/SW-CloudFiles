@@ -27,6 +27,20 @@ public class AzureCloudFilesOptions : CloudFilesOptions
     public string PublicServiceUrl { get; set; }
 
     /// <summary>
+    /// Whether a container this provider creates lets anyone read a blob by its address, without
+    /// a signed URL. Off by default: the container is created private, and files are reached through
+    /// <c>GetSignedUrl</c>. On, a blob's plain address (<c>GetUrl</c>) works for anyone who has it,
+    /// for every blob in the container - Azure decides this per container, not per blob, so a write's
+    /// <c>Public</c> flag can't. Listing the container is never open.
+    /// </summary>
+    /// <remarks>
+    /// Only read when the container doesn't exist yet and is created with a storage account key. A
+    /// container that already exists keeps whatever access it has: change that one in Azure. Until
+    /// 10.0.6 a created container was open to anonymous reading and listing.
+    /// </remarks>
+    public bool PublicRead { get; set; }
+
+    /// <summary>
     /// When true, skips creating the temp-prefix delete rules (temp1/, temp7/, temp30/, temp365/) in the
     /// storage account's lifecycle management policy. Only applies once <see cref="SubscriptionId"/> and
     /// <see cref="ResourceGroupName"/> are set: the policy lives on the Azure Resource Manager plane, not

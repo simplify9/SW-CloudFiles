@@ -17,6 +17,7 @@ public class CloudFilesService(GoogleCloudFilesOptions options, StorageClient st
     /// <inheritdoc/>
     public async Task<RemoteBlob> WriteAsync(Stream inputStream, WriteFileSettings settings)
     {
+        CloudFileKeys.Checked(settings?.Key, nameof(settings));
         var obj = await storageClient.UploadObjectAsync(options.BucketName, settings.Key, settings.ContentType, inputStream);
 
         return new RemoteBlob
@@ -31,6 +32,7 @@ public class CloudFilesService(GoogleCloudFilesOptions options, StorageClient st
     /// <inheritdoc/>
     public async Task<RemoteBlob> WriteTextAsync(string text, WriteFileSettings settings)
     {
+        CloudFileKeys.Checked(settings?.Key, nameof(settings));
         using var stream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(text));
         return await WriteAsync(stream, settings);
     }
@@ -38,18 +40,21 @@ public class CloudFilesService(GoogleCloudFilesOptions options, StorageClient st
     /// <inheritdoc/>
     public string GetSignedUrl(string key, TimeSpan expiry)
     {
+        CloudFileKeys.Checked(key);
         return urlSigner.Sign(options.BucketName, key, expiry);
     }
 
     /// <inheritdoc/>
     public string GetUrl(string key)
     {
+        CloudFileKeys.Checked(key);
         return $"https://storage.googleapis.com/{options.BucketName}/{key}";
     }
 
     /// <inheritdoc/>
     public WriteWrapper OpenWrite(WriteFileSettings settings)
     {
+        CloudFileKeys.Checked(settings?.Key, nameof(settings));
         var url = GetSignedUrl(settings.Key, TimeSpan.FromHours(1));
 
         var request = (HttpWebRequest)WebRequest.Create(url);
@@ -65,6 +70,7 @@ public class CloudFilesService(GoogleCloudFilesOptions options, StorageClient st
     /// <inheritdoc/>
     public async Task<Stream> OpenReadAsync(string key)
     {
+        CloudFileKeys.Checked(key);
         var stream = new MemoryStream();
         await storageClient.DownloadObjectAsync(options.BucketName, key, stream);
         stream.Position = 0;
@@ -74,6 +80,7 @@ public class CloudFilesService(GoogleCloudFilesOptions options, StorageClient st
     /// <inheritdoc/>
     public async Task<IEnumerable<CloudFileInfo>> ListAsync(string prefix)
     {
+        CloudFileKeys.CheckedPrefix(prefix);
         var fileList = new List<CloudFileInfo>();
 
         await foreach (var obj in storageClient.ListObjectsAsync(options.BucketName, prefix))
@@ -94,6 +101,7 @@ public class CloudFilesService(GoogleCloudFilesOptions options, StorageClient st
     /// <inheritdoc/>
     public async Task<IReadOnlyDictionary<string, string>> GetMetadataAsync(string key)
     {
+        CloudFileKeys.Checked(key);
         var obj = await storageClient.GetObjectAsync(options.BucketName, key);
         return new ReadOnlyDictionary<string, string>(obj.Metadata ?? new Dictionary<string, string>());
     }
@@ -101,6 +109,7 @@ public class CloudFilesService(GoogleCloudFilesOptions options, StorageClient st
     /// <inheritdoc/>
     public async Task<bool> DeleteAsync(string key)
     {
+        CloudFileKeys.Checked(key);
         try
         {
             await storageClient.DeleteObjectAsync(options.BucketName, key);

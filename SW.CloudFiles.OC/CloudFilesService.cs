@@ -39,6 +39,7 @@ namespace SW.CloudFiles.OC
         /// <inheritdoc/>
         public async Task<RemoteBlob> WriteAsync(Stream inputStream, WriteFileSettings settings)
         {
+            CloudFileKeys.Checked(settings?.Key, nameof(settings));
             var mimeType = settings.ContentType ?? "application/octet-stream";
             var metadata = settings.Metadata != null ? new Dictionary<string, string>(settings.Metadata) : null;
             var request = new PutObjectRequest
@@ -63,6 +64,7 @@ namespace SW.CloudFiles.OC
         /// <inheritdoc/>
         public async Task<RemoteBlob> WriteTextAsync(string text, WriteFileSettings settings)
         {
+            CloudFileKeys.Checked(settings?.Key, nameof(settings));
             var byteArray = Encoding.UTF8.GetBytes(text);
             using var stream = new MemoryStream(byteArray);
 
@@ -88,6 +90,7 @@ namespace SW.CloudFiles.OC
         /// <inheritdoc/>
         public string GetSignedUrl(string key, TimeSpan expiry)
         {
+            CloudFileKeys.Checked(key);
             var response = _client.CreatePreauthenticatedRequest(new CreatePreauthenticatedRequestRequest
             {
                 BucketName = _cloudFilesOptions.BucketName,
@@ -105,17 +108,19 @@ namespace SW.CloudFiles.OC
         }
 
         /// <inheritdoc/>
-        public string GetUrl(string key) => _cloudFilesOptions.GetFileUrl(key);
+        public string GetUrl(string key) => _cloudFilesOptions.GetFileUrl(CloudFileKeys.Checked(key));
 
         /// <inheritdoc/>
         public WriteWrapper OpenWrite(WriteFileSettings settings)
         {
+            CloudFileKeys.Checked(settings?.Key, nameof(settings));
             throw new NotImplementedException();
         }
 
         /// <inheritdoc/>
         public async Task<Stream> OpenReadAsync(string key)
         {
+            CloudFileKeys.Checked(key);
             var getObjectObjectRequest = new GetObjectRequest()
             {
                 BucketName = _cloudFilesOptions.BucketName,
@@ -129,6 +134,7 @@ namespace SW.CloudFiles.OC
         /// <inheritdoc/>
         public async Task<IEnumerable<CloudFileInfo>> ListAsync(string prefix)
         {
+            CloudFileKeys.CheckedPrefix(prefix);
             // ListObjects returns one page (1,000 objects by default); NextStartWith names the first
             // object of the next page and is null once the listing is complete.
             var result = new List<CloudFileInfo>();
@@ -159,6 +165,7 @@ namespace SW.CloudFiles.OC
         /// <inheritdoc/>
         public async Task<IReadOnlyDictionary<string, string>> GetMetadataAsync(string key)
         {
+            CloudFileKeys.Checked(key);
             var headObject = await _client.HeadObject(new HeadObjectRequest()
             {
                 BucketName = _cloudFilesOptions.BucketName,
@@ -183,6 +190,7 @@ namespace SW.CloudFiles.OC
         /// <inheritdoc/>
         public async Task<bool> DeleteAsync(string key)
         {
+            CloudFileKeys.Checked(key);
             try
             {
                 await _client.DeleteObject(new DeleteObjectRequest

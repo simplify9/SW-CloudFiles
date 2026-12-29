@@ -25,8 +25,21 @@ public class CloudFilesService(LocalTestsCloudFilesOptions options) : ICloudFile
 {
     private readonly string _root = options.ResolvedStoragePath;
 
-    private string ToAbsolutePath(string key) =>
-        Path.Combine(_root, key.Replace('/', Path.DirectorySeparatorChar));
+    /// <summary>
+    /// Where <paramref name="key"/> is kept, which is always under the storage root: a key with a
+    /// "." or ".." segment, or one that is itself a rooted path, is refused, as it would otherwise
+    /// name a file anywhere on the machine.
+    /// </summary>
+    private string ToAbsolutePath(string key)
+    {
+        CloudFileKeys.Checked(key);
+        var root = Path.GetFullPath(_root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        var relative = key.Replace('/', Path.DirectorySeparatorChar);
+        var full = Path.GetFullPath(Path.Combine(root, relative.TrimStart(Path.DirectorySeparatorChar)));
+        if (Path.IsPathRooted(relative) || !full.StartsWith(root, StringComparison.Ordinal))
+            throw new ArgumentException("The key does not name a file under the storage root.", nameof(key));
+        return Path.Combine(_root, relative);
+    }
 
     private string ToMetaPath(string key) => ToAbsolutePath(key) + ".meta.json";
 
@@ -36,6 +49,7 @@ public class CloudFilesService(LocalTestsCloudFilesOptions options) : ICloudFile
     /// <inheritdoc/>
     public async Task<RemoteBlob> WriteAsync(Stream inputStream, WriteFileSettings settings)
     {
+        CloudFileKeys.Checked(settings?.Key, nameof(settings));
         var path = ToAbsolutePath(settings.Key);
         EnsureParentDirectory(path);
 
@@ -59,6 +73,7 @@ public class CloudFilesService(LocalTestsCloudFilesOptions options) : ICloudFile
     /// <inheritdoc/>
     public async Task<RemoteBlob> WriteTextAsync(string text, WriteFileSettings settings)
     {
+        CloudFileKeys.Checked(settings?.Key, nameof(settings));
         var path = ToAbsolutePath(settings.Key);
         EnsureParentDirectory(path);
 
@@ -86,6 +101,7 @@ public class CloudFilesService(LocalTestsCloudFilesOptions options) : ICloudFile
     /// <inheritdoc/>
     public Task<IEnumerable<CloudFileInfo>> ListAsync(string prefix)
     {
+        CloudFileKeys.CheckedPrefix(prefix);
         if (!Directory.Exists(_root))
             return Task.FromResult(Enumerable.Empty<CloudFileInfo>());
 
@@ -107,6 +123,7 @@ public class CloudFilesService(LocalTestsCloudFilesOptions options) : ICloudFile
     /// <inheritdoc/>
     public async Task<IReadOnlyDictionary<string, string>> GetMetadataAsync(string key)
     {
+        CloudFileKeys.Checked(key);
         var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         var fi = new FileInfo(ToAbsolutePath(key));
@@ -132,6 +149,7 @@ public class CloudFilesService(LocalTestsCloudFilesOptions options) : ICloudFile
     /// <inheritdoc/>
     public Task<bool> DeleteAsync(string key)
     {
+        CloudFileKeys.Checked(key);
         var path = ToAbsolutePath(key);
         if (File.Exists(path)) File.Delete(path);
 
